@@ -1,87 +1,280 @@
 # K6 Performance, Stress & WAF Audit Suite
 
-Suite pengujian kinerja (*load & stress testing*) dan audit keamanan *Web Application Firewall* (WAF) berbasis **Grafana k6**, **PowerShell TUI**, dan **Python**. Dirancang untuk mengukur metrik *Non-Functional Requirements* (NFR) seperti **Throughput (RPS)** dan **Latency (p95/p99)**, menguji ketahanan *rate-limiting*, serta memverifikasi isolasi IP server *origin*.
+Suite pengujian kinerja (*load & stress testing*) dan audit keamanan *Web Application Firewall* (WAF) berbasis **Grafana k6** dan **Python**. Dirancang untuk mengukur metrik *Non-Functional Requirements* (NFR) seperti **Throughput (RPS)** dan **Latency (p95/p99)**, menguji ketahanan *rate-limiting*, serta memverifikasi isolasi IP server *origin*.
+
+Launcher utama sekarang **lintas platform** (`tui-launcher.py` + `start-tui.sh`), sehingga bisa dipakai di semua distro Linux — termasuk **Void Linux** — macOS, dan Windows. Tidak ada dependensi Python eksternal; cukup Python 3.8+ dan k6.
 
 ---
 
-## Struktur File & Penjelasan Fungsi Kode
+## Struktur File
 
 ```text
-k6-performance-waf-audit/
-├── README.md                     # Dokumentasi utama yang tampil di halaman GitHub
-├── .gitignore                    # Mengabaikan file cache/log sementara
-├── start-tui.bat                 # Launcher sekali klik untuk Windows
-├── tui-launcher.ps1              # Antarmuka menu interaktif (TUI) PowerShell
-├── waf-audit.js                  # Skrip utama pengujian beban & audit WAF (k6)
-├── generate_waf_dashboard.py     # Generator laporan dashboard HTML dari hasil JSON k6
-└── reports/
-    └── waf-dashboard-report.html # Contoh output grafik laporan web dashboard k6
+k6-Stress-test-waf-audit/
+├── README.md                     # Dokumentasi ini
+├── .gitignore                    # Mengabaikan hasil run/cache
+├── start-tui.sh                  # Entry point Linux/macOS (POSIX sh)
+├── tui-launcher.py               # TUI lintas platform (Python stdlib only)
+├── install-deps.sh               # Auto-installer k6 + Python per distro
+├── waf-audit.js                  # Skrip utama k6 (load test & audit WAF)
+├── generate_waf_dashboard.py     # Generator laporan HTML dari hasil JSON k6
+├── start-tui.bat                 # Launcher Windows (legacy)
+├── tui-launcher.ps1              # TUI PowerShell Windows (legacy)
+└── Reports/
+    └── waf-dashboard-report.html # Contoh output laporan web dashboard
 ```
 
-### 1. `start-tui.bat` (Windows Entry Point)
-File batch ringan sebagai pintu masuk sekali klik (*double-click*) di Windows agar pengguna tidak perlu membuka terminal secara manual atau mengatur *Execution Policy* PowerShell secara global.
-* **`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tui-launcher.ps1"`**: Menjalankan skrip PowerShell utama dengan melewati pembatasan kebijakan eksekusi skrip sementara, serta menggunakan `%~dp0` agar direktori kerja selalu mengarah ke folder lokasi file ini berada.
+> `start-tui.bat` dan `tui-launcher.ps1` dipertahankan untuk pengguna Windows lama. Untuk pengalaman yang sama di semua OS, gunakan `tui-launcher.py`.
 
 ---
 
-### 2. `tui-launcher.ps1` (Interactive Terminal User Interface)
-Orkestrator utama berbasis PowerShell yang menyediakan navigasi menu interaktif di terminal, mengatur *environment variables*, mengeksekusi perintah `k6`, dan otomatis membuka laporan HTML setelah pengujian selesai.
+## Quick Start — Void Linux
 
-* **`$menuItems` & `$stressProfiles`**: Struktur array objek yang menyimpan daftar skenario pengujian (White-Box Local API, Black-Box NFR 100 VU, Brutal 800 VU, WAF Rate-Limit Audit, Origin Isolation Check) beserta 8 profil intensitas beban (`smoke` hingga `cari_limit`).
-* **`Show-TuiMenu`**: Merender antarmuka menu interaktif di terminal menggunakan karakter *box-drawing*, mendukung navigasi tombol panah (`↑`/`↓`), menyorot opsi aktif, serta membungkus teks deskripsi skenario secara otomatis agar pas di kotak terminal.
-* **`Select-StressProfile`**: Menampilkan sub-menu pemilihan tingkat intensitas beban khusus untuk pengujian *WAF Rate-Limit Audit* (mendukung navigasi panah maupun pintasan angka `1`–`8`).
-* **`Invoke-SelectedOption`**: Mengeksekusi skenario yang dipilih pengguna:
-  * Menyalakan server lokal FastAPI via `uvicorn` (pada mode White-Box) dan menghentikannya kembali setelah tes selesai.
-  * Mengaktifkan *live web dashboard* k6 (`K6_WEB_DASHBOARD=true`) dan mengekspor hasil ringkasan ke file JSON (`--summary-export`).
-  * Memanggil skrip Python generator dashboard (`generate_waf_dashboard.py` / `generate_universal_dashboard.py`) dan membuka file `.html` hasilnya langsung di browser.
+```bash
+# 1. Pasang dependensi (otomatis: repo Void, lalu fallback binary resmi)
+chmod +x start-tui.sh install-deps.sh
+./install-deps.sh
 
----
+# 2. Jalankan TUI
+./start-tui.sh
+```
 
-### 3. `waf-audit.js` (Core k6 Load & WAF Audit Engine)
-Skrip pengujian inti yang dijalankan oleh **k6** untuk mensimulasikan trafik pengguna, mendeteksi pemblokiran WAF/CDN, serta mengecek kebocoran IP asli (*origin*).
+Alternatif manual jika paket `k6` tersedia di repo Void:
 
-* **Konfigurasi Status & Custom Metrics**:
-  * `http.setResponseCallback(...)`: Menginstruksikan k6 agar menganggap kode `200–399` serta blokir WAF (`403`, `429`) sebagai respons jaringan yang valid diterima, sehingga metrik bawaan `http_req_failed` murni menghitung kegagalan server (`5xx`) dan *timeout* koneksi (`status 0`).
-  * Metrik kustom (`waf_blocked_403`, `waf_blocked_429`, `waf_challenge_detected`, `waf_requests_passed`, `origin_server_error_5xx`, `client_timeout_or_conn_err`, `waf_time_to_first_block`, `waf_block_rate`, `origin_leak_detected`): Memisahkan setiap jenis perilaku server dan WAF secara granular.
-* **`PROFILES` & `options`**: Mendefinisikan 8 profil beban menggunakan dua strategi *executor* k6:
-  * `ramping-arrival-rate`: Mengontrol laju *request per detik* (RPS) secara langsung (profil `smoke`, `load`, `stress`, `spike`).
-  * `ramping-vus`: Meningkatkan jumlah *Virtual Users* (VU) secara paralel dari 600 hingga 5.000 VU untuk mencari titik jenuh server (profil `brutal`, `atom`, `nuklir`, `cari_limit`).
-* **`humanHeaders()`**: Membentuk *HTTP request headers* menyerupai browser asli (rotasi acak `User-Agent` desktop/mobile, `Accept-Language`, dan header `Sec-Fetch-*`) agar pengujian deteksi bot berjalan realistis.
-* **`classifyResponse(res)`**: Mengklasifikasikan setiap respons HTTP ke dalam lima kategori: `timeout` (status 0), `server_error` (HTTP 5xx), `blocked` (HTTP 403/429), `challenged` (mendeteksi sinyal halaman *JS Challenge* / *Captcha* / *Turnstile* pada *response body*), dan `passed` (HTTP 200–399).
-* **`profileSleep(consecutiveBlocks)`**: Mengatur jeda (*think time*) antar-request, baik jeda tetap (`fixedSleep`), jeda acak, maupun penambahan waktu mundur (*backoff*) otomatis ketika terjadi pemblokiran beruntun.
-* **`runRateLimitAudit()`**: Alur eksekusi untuk mode *rate-limit* yang mengirim permintaan `HTTP GET`, mencatat waktu blokir pertama sejak tes dimulai (`waf_time_to_first_block`), dan memvalidasi respons server.
-* **`runOriginIsolationCheck()`**: Mengirim permintaan langsung ke alamat `ORIGIN_IP` melalui protokol `HTTP` dan `HTTPS` dengan menyertakan header `Host` domain target untuk memastikan server asli tidak dapat diakses langsung tanpa melewati WAF/CDN.
-* **`handleSummary(data)` & `textSummary(data)`**: Memformat hasil akhir pengujian ke tampilan teks ringkas di terminal (`stdout`) sekaligus menyimpannya ke file `waf-audit-summary.json`.
+```bash
+sudo xbps-install -Sy k6 python3
+./start-tui.sh
+```
 
----
+Jika `install-deps.sh` memakai fallback binary, k6 dipasang ke `~/.local/bin/k6`. Tambahkan folder itu ke `PATH`:
 
-### 4. `generate_waf_dashboard.py` (HTML NFR & Audit Report Generator)
-Skrip Python tanpa dependensi eksternal (*standard library only*) yang membaca file `waf-summary.json` hasil `--summary-export` k6 dan mengubahnya menjadi laporan halaman web statis (`waf-audit-dashboard.html`) yang siap dilampirkan sebagai bukti empiris NFR.
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile
+. ~/.profile
+```
 
-* **`load_summary(path)`**: Membaca dan memvalidasi file `waf-summary.json` agar skrip berhenti dengan pesan error yang jelas jika file tidak ditemukan atau kosong akibat pengujian gagal.
-* **`metric(data, name, field, default)`**: Mengekstrak nilai metrik dari struktur JSON ekspor k6 (mendukung format *flat* maupun format *nested* di dalam objek `values`).
-* **`fmt_ms(v)`, `badge_text(ok)`, `badge_class(ok)`**: Fungsi utilitas untuk memformat satuan milidetik serta menentukan label dan warna status kelulusan (`✅ Memenuhi` atau `❌ Tidak Memenuhi`).
-* **`main()`**:
-  * Mengambil seluruh metrik utama (Throughput RPS, total request, latency `min/avg/med/p90/p95/p99/max`, distribusi kode HTTP `200`/`403`/`429`/`5xx`, serta waktu blokir pertama).
-  * Mengevaluasi kelulusan target NFR resmi (`NFR_TARGET_RPS = 300` dan `NFR_TARGET_LATENCY_MS = 1500`) langsung dari nilai numerik mentah.
-  * Menyusun poin **Analisis Otomatis** (termasuk deteksi kebocoran IP *origin* atau titik jenuh server) dan paragraf **Kesimpulan** siap salin, lalu menuliskannya ke `waf-audit-dashboard.html`.
+Opsional, agar laporan HTML otomatis terbuka di browser:
+
+```bash
+sudo xbps-install -Sy xdg-utils
+```
 
 ---
 
-### 5. `reports/waf-dashboard-report.html` (Contoh Artefak Laporan Web Dashboard k6)
-File laporan HTML mandiri (*self-contained*) yang dihasilkan otomatis oleh fitur *k6 Web Dashboard*. Di dalamnya terdapat antarmuka visualisasi grafik deret waktu (*time-series* berbasis pustaka `uPlot`) serta data metrik pengujian terkompresi (format Base64 + Gzip) yang tertanam langsung di dalam tag `<script id="data">`.
+## Quick Start — Distro Lain
+
+| Distro | Perintah instalasi |
+|---|---|
+| Void Linux | `sudo xbps-install -Sy k6 python3` |
+| Debian / Ubuntu / Mint | `sudo apt update && sudo apt install -y k6 python3` |
+| Fedora / RHEL / Rocky | `sudo dnf install -y k6 python3` |
+| Arch / Manjaro | `sudo pacman -Sy --noconfirm k6 python` |
+| openSUSE | `sudo zypper install -y k6 python3` |
+| Alpine | `sudo apk add k6 python3` |
+| Gentoo | `sudo emerge net-analyzer/k6 dev-lang/python` |
+| macOS | `brew install k6 python@3` |
+
+Jika paket `k6` tidak ada di repo distro, jalankan:
+
+```bash
+./install-deps.sh
+```
+
+Skrip tersebut mencoba paket distro terlebih dahulu, lalu mengunduh binary resmi k6 dari GitHub (amd64/arm64/armv7/386) ke `~/.local/bin`.
+
+Cek status tanpa mengubah sistem:
+
+```bash
+./install-deps.sh --check
+```
+
+### Windows
+
+```powershell
+python tui-launcher.py
+```
+
+Atau jalankan `start-tui.bat` (launcher PowerShell lama). Python 3.8+ dan k6 tetap wajib tersedia di `PATH`.
 
 ---
 
-## Prasyarat & Cara Menjalankan
+## Menjalankan TUI
 
-1. **Instalasi Tool**:
-   * [Grafana k6](https://k6.io/docs/get-started/installation/) (pastikan perintah `k6` terdaftar di `PATH`)
-   * [Python 3.8+](https://www.python.org/)
-   * Windows PowerShell 5.1+ / PowerShell 7+
-2. **Menjalankan Suite**:
-   * Klik dua kali **`start-tui.bat`**, atau jalankan lewat PowerShell:
-     ```powershell
-     .\start-tui.bat
-     ```
-   * Pilih skenario menggunakan tombol panah `↑`/`↓` lalu tekan `Enter`.
+```bash
+./start-tui.sh
+# atau
+python3 tui-launcher.py
+```
+
+Navigasi: **↑/↓** pilih menu, **Enter** jalankan, **Esc** keluar. Di sub-menu profil WAF, angka **1–8** bisa dipakai sebagai pintasan.
+
+Menu yang tersedia:
+
+1. **Web Stress Test — NFR 100 VU**
+   Menjalankan profil `nfr100` (100 Virtual User, sleep 0.1s, ±5 menit).
+2. **Brutal Stress Test — 600 VU**
+   Menjalankan profil `brutal` (600 VU paralel, sleep 0.1s).
+3. **WAF Rate-Limit & Bot Detection Audit**
+   Memilih salah satu dari 8 profil intensitas (`smoke` … `cari_limit`).
+4. **Origin Server Isolation Check**
+   Menembak IP origin langsung dengan header `Host` domain target.
+5. **Cek & Pasang Dependensi**
+6. **Keluar**
+
+Setelah pengujian selesai, launcher otomatis:
+
+- menyimpan ringkasan mentah ke `waf-summary.json`,
+- menjalankan `generate_waf_dashboard.py`,
+- membuka `waf-audit-dashboard.html` di browser (jika `xdg-open`/`open`/`gio` tersedia).
+
+> Pengujian beban hanya boleh dilakukan pada server/domain yang Anda miliki atau yang telah memberi izin tertulis.
+
+---
+
+## Pemakaian CLI (tanpa TUI)
+
+### Audit rate-limit WAF
+
+```bash
+k6 run \
+  -e MODE=ratelimit \
+  -e PROFILE=stress \
+  -e DOMAIN=https://domainmu.com \
+  --summary-export=waf-summary.json \
+  waf-audit.js
+
+WAF_MODE=ratelimit WAF_PROFILE=stress WAF_DOMAIN=https://domainmu.com \
+  python3 generate_waf_dashboard.py
+```
+
+### Cek isolasi origin
+
+```bash
+k6 run \
+  -e MODE=origin \
+  -e DOMAIN=https://domainmu.com \
+  -e ORIGIN_IP=203.0.113.10 \
+  --summary-export=waf-summary.json \
+  waf-audit.js
+
+WAF_MODE=origin WAF_PROFILE=- WAF_DOMAIN=https://domainmu.com \
+  python3 generate_waf_dashboard.py
+```
+
+### Path yang diuji
+
+Default: `/`. Untuk beberapa path sekaligus:
+
+```bash
+k6 run -e DOMAIN=https://domainmu.com -e PATHS="/,/produk,/login" ... waf-audit.js
+```
+
+---
+
+## Profil Beban
+
+| Key | Deskripsi |
+|---|---|
+| `smoke` | 30 detik, target ~5 req/s, maks 30 VU |
+| `load` | 2 menit, target ~20 req/s, maks 80 VU |
+| `stress` | 10 menit, target ~60 req/s, maks 250 VU |
+| `spike` | Lonjakan ekstrem ~150 req/s, maks 400 VU |
+| `brutal` | 600 VU paralel, sleep tetap 0.1s |
+| `atom` | 1000 VU paralel, sleep 0.3–1.5s |
+| `nuklir` | 1500 VU paralel, sleep 0.1–0.5s (batas aman laptop) |
+| `cari_limit` | 5000 VU, mencari titik jenuh server (risiko tinggi) |
+| `nfr100` | 100 VU, sleep 0.1s, ±5 menit (dipakai menu NFR) |
+
+Profil `smoke`–`spike` memakai executor `ramping-arrival-rate` (mengontrol RPS langsung). Profil `brutal`–`cari_limit` dan `nfr100` memakai `ramping-vus` (mengontrol jumlah VU paralel).
+
+---
+
+## Penjelasan Komponen
+
+### 1. `waf-audit.js` — Core k6 Engine
+
+- **Tanpa dependensi remote.** Helper `randomItem()` dan `randomIntBetween()` sekarang ditulis lokal, jadi skrip tetap jalan saat offline atau ketika akses ke `jslib.k6.io` diblokir.
+- **`http.setResponseCallback(...)`** menganggap `200–399`, `403`, dan `429` sebagai respons yang sah diterima. Metrik `http_req_failed` jadi murni menghitung error server (`5xx`) dan timeout (status `0`).
+- **Metrik kustom:** `waf_blocked_403`, `waf_blocked_429`, `waf_challenge_detected`, `waf_requests_passed`, `origin_server_error_5xx`, `client_timeout_or_conn_err`, `waf_time_to_first_block`, `waf_block_rate`, `origin_leak_detected`.
+- **`humanHeaders()`** merotasi User-Agent browser desktop/mobile, `Accept-Language`, dan header `Sec-Fetch-*`.
+- **`classifyResponse(res)`** memisahkan `timeout`, `server_error`, `blocked`, `challenged`, dan `passed`.
+- **`runRateLimitAudit()`** mencatat waktu blokir pertama dan memberi jeda/backoff saat diblokir beruntun.
+- **`runOriginIsolationCheck()`** menguji `http://IP` dan `https://IP` dengan header `Host` domain.
+- **`handleSummary()`** menampilkan ringkasan teks dan menulis `waf-audit-summary.json`.
+
+### 2. `generate_waf_dashboard.py` — Report Generator
+
+Standard library only. Membaca `waf-summary.json` hasil `--summary-export`, lalu menulis `waf-audit-dashboard.html` berisi:
+
+- verdict NFR Throughput ≥ 300 RPS dan Latency p95 ≤ 1500 ms,
+- detail latency (`min/avg/med/p90/p95/p99/max`),
+- distribusi HTTP 200 / 403 / 429 / 5xx / timeout,
+- waktu blokir pertama dan block rate,
+- analisis otomatis serta kesimpulan siap salin.
+
+Mode dan profil laporan diambil dari environment `WAF_MODE`, `WAF_PROFILE`, dan `WAF_DOMAIN` (launcher sudah mengisinya otomatis).
+
+### 3. `tui-launcher.py` — TUI Lintas Platform
+
+Hanya memakai standard library Python:
+
+- navigasi panah di Linux/macOS (`termios`) dan Windows (`msvcrt`),
+- fallback mode nomor untuk terminal non-interaktif/SSH tanpa TTY,
+- deteksi `k6` di `PATH` maupun `~/.local/bin/k6`,
+- membuka laporan dengan `xdg-open`, `gio`, `wslview`, `open`, atau `startfile` sesuai OS.
+
+### 4. `install-deps.sh` — Auto Installer
+
+Mendeteksi distro lewat `/etc/os-release`, lalu memakai `xbps-install`, `apt`, `dnf`, `pacman`, `zypper`, `apk`, `emerge`, atau `brew`. Jika paket k6 tidak tersedia, skrip mengunduh rilis resmi k6 dari GitHub dan memasangnya ke `~/.local/bin/k6`.
+
+---
+
+## Output
+
+| File | Keterangan |
+|---|---|
+| `waf-summary.json` | Ringkasan mentah k6 (`--summary-export`) |
+| `waf-audit-summary.json` | Ringkasan dari `handleSummary()` k6 |
+| `waf-audit-dashboard.html` | Laporan HTML siap dilampirkan |
+| `Reports/waf-dashboard-report.html` | Contoh artefak laporan |
+
+File hasil run sudah masuk `.gitignore`.
+
+---
+
+## Troubleshooting
+
+**`k6: command not found`**
+
+```bash
+# Void Linux
+sudo xbps-install -Sy k6
+# atau fallback binary
+./install-deps.sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Laporan tidak terbuka otomatis**
+
+Buka `waf-audit-dashboard.html` manual, atau pasang `xdg-utils`:
+
+```bash
+sudo xbps-install -Sy xdg-utils
+```
+
+**`Permission denied` saat menjalankan launcher**
+
+```bash
+chmod +x start-tui.sh install-deps.sh tui-launcher.py
+```
+
+**Terminal menampilkan karakter aneh**
+
+TUI otomatis memakai glyph ASCII jika encoding bukan UTF-8. Pastikan locale `C.UTF-8`/`en_US.UTF-8`:
+
+```bash
+export LANG=C.UTF-8
+```
+
+**Threshold k6 gagal (exit code 99)**
+
+Itu normal: k6 keluar dengan kode `99` ketika threshold latency/error terlampaui. Ringkasan dan dashboard tetap dibuat.

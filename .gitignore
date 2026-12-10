@@ -1,0 +1,15 @@
+# Hasil run k6 / generator (jangan di-commit)
+waf-summary.json
+waf-audit-summary.json
+k6-summary.json
+waf-audit-dashboard.html
+unified-audit-dashboard.html
+
+# Python
+__pycache__/
+*.py[cod]
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
