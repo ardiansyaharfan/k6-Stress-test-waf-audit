@@ -2,7 +2,16 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter, Trend, Rate } from 'k6/metrics';
-import { randomIntBetween, randomItem } from 'https://jslib.k6.io/k6-utils/1.2.0/index.js';
+
+// Helper lokal (dulu diambil dari jslib.k6.io). Dengan helper bawaan ini skrip
+// tetap bisa dijalankan saat offline / di distro yang akses CDN-nya dibatasi.
+function randomIntBetween(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function randomItem(items) {
+  return items[Math.floor(Math.random() * items.length)];
+}
 
 // Anggap 2xx/3xx serta blokir WAF (403/429) sebagai respons HTTP yang sah diterima,
 // sehingga http_req_failed murni mengukur kegagalan koneksi (status 0) dan error server (5xx).
@@ -61,6 +70,16 @@ const PROFILES = {
       { duration: '20s', target: 0 },
     ],
     fixedSleep: null,
+  },
+  nfr100: {
+    label: 'NFR 100 VU (5 menit, sleep tetap 0.1s)',
+    executor: 'ramping-vus',
+    stages: [
+      { duration: '30s', target: 100 },
+      { duration: '240s', target: 100 },
+      { duration: '30s', target: 0 },
+    ],
+    fixedSleep: 0.1,
   },
   stress: {
     label: 'Stress (Berat - 10 menit, target ~60 req/s)',
